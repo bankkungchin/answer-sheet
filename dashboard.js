@@ -544,7 +544,25 @@ function MOCK_GOAL_OF(chapter){
 
 function _isMock(t){
   try{ if(typeof isMockChapter==='function') return isMockChapter(t); }catch(e){}
-  return /^ชุดรวม\s*\d*/.test(String(t||'').trim());
+  return /^(ชุดรวม\s*\d*|A-?Level\s*\d+|9\s*วิชาสามัญ\s*\d+)/i.test(String(t||'').trim());
+}
+
+/* ★ 22 ต.ค. 69 — สายของสนามสอบ: 'gamm' = Test Gamm (ชุดรวม NN) · 'real' = ข้อสอบจริง (A-Level / 9 วิชาสามัญ)
+   สองสายยากคนละระดับ — กราฟ/ตาราง/▲▼ ต้องเทียบภายในสายเดียวกันเท่านั้น (ต่อยอดกฎ 42) */
+function _trackOf(t){
+  try{ if(typeof mockTrackOf==='function') return mockTrackOf(t); }catch(e){}
+  const k=String(t||'').trim();
+  if(/^(A-?Level|9\s*วิชาสามัญ)\s*\d+/i.test(k)) return 'real';
+  return _isMock(k)?'gamm':null;
+}
+const TRACK_LABEL={gamm:'🎯 Test Gamm (ชุดรวม)', real:'📝 ข้อสอบจริง (A-Level / 9 วิชาสามัญ)'};
+/* สายที่กำลังดู: ยึดชุดที่เลือกในช่องด้านบน · ไม่ได้เลือก → สายของสนามสอบครั้งล่าสุด */
+function viewTrack(mockAll){
+  const sel=document.getElementById('topicFilter');
+  const v=sel?String(sel.value||'').trim():'';
+  if(v && _isMock(v)) return _trackOf(v)||'gamm';
+  const last=(mockAll||[])[(mockAll||[]).length-1];
+  return last ? (_trackOf(last.topic)||'gamm') : 'gamm';
 }
 
 /* ถ้าเก็บข้อที่สะเพร่าได้ครบ จะได้คะแนนเท่าไร — ชุดรวมต้องบวกตามคะแนนรายข้อ ไม่ใช่ +1 ต่อข้อ */
@@ -651,7 +669,7 @@ function ensureMockOptions(){
     if(have[k])return;
     const o=document.createElement('option');
     o.value=k;
-    o.textContent='🎯 '+k;   /* ★ 26 ก.ย. 69 — ไม่ต่อท้ายชื่อ Test Gamm ครั้งที่ … แล้ว */
+    o.textContent=(_trackOf(k)==='real'?'📝 ':'🎯 ')+k;   /* ★ 26 ก.ย. 69 — ไม่ต่อท้ายชื่อ Test Gamm ครั้งที่ … แล้ว */
     sel.appendChild(o);
   });
   /* ★ 20 ก.ย. 69 — จัดกลุ่มตัวเลือกให้เห็นชัดว่าอันไหนแยกบท อันไหนสนามสอบ
@@ -659,14 +677,16 @@ function ensureMockOptions(){
   if(!sel.querySelector('optgroup')){
     const opts=Array.from(sel.options);
     const gChap=document.createElement('optgroup'); gChap.label='📘 ข้อสอบแยกบท (เต็ม 30 คะแนน)';
-    const gMock=document.createElement('optgroup'); gMock.label='🎯 สนามสอบรวมทุกบท (เต็ม 100 คะแนน)';
+    const gMock=document.createElement('optgroup'); gMock.label='🎯 สนามสอบ Test Gamm (เต็ม 100 คะแนน)';
+    const gReal=document.createElement('optgroup'); gReal.label='📝 ข้อสอบจริง A-Level / 9 วิชาสามัญ (เต็ม 100 คะแนน)';
     opts.forEach(o=>{
       const v=String(o.value||'').trim();
       if(!v) return;                       /* ตัวเลือก "ทุกบท" ให้อยู่บนสุดนอกกลุ่ม */
-      (_isMock(v)?gMock:gChap).appendChild(o);
+      (!_isMock(v)?gChap:(_trackOf(v)==='real'?gReal:gMock)).appendChild(o);
     });
     if(gChap.children.length) sel.appendChild(gChap);
     if(gMock.children.length) sel.appendChild(gMock);
+    if(gReal.children.length) sel.appendChild(gReal);
   }
 }
 
@@ -1177,7 +1197,7 @@ let MY_GOALS = {};
 const CHAP_GOAL_FALLBACK = 25;      /* ค่าตั้งต้นของบทปกติ (เท่ากับ 25/30 ที่ใช้มาตลอด) */
 function goalChapKey(ch){
   const c = String(ch || '').trim();
-  if(!c || /^ชุดรวม\s*\d*/.test(c)) return '';
+  if(!c || _isMock(c)) return '';      /* ★ 22 ต.ค. 69 — สนามสอบทุกสาย (รวมข้อสอบจริง) ใช้เป้าเดียวกัน */
   return (typeof normChapterKey === 'function') ? normChapterKey(c) : c;
 }
 function goalFullOf(ch){ return goalChapKey(ch) ? 30 : 100; }
@@ -1526,10 +1546,14 @@ function pickMockFocus(mock){
 
 function renderProgressTrend(d){
   const pane=document.getElementById('pane-progress'); if(!pane)return;
-  const chap=(d.chapHist||[]), mock=(d.mockHist||[]);
+  /* ★ 22 ต.ค. 69 — สนามสอบแยกสาย: กราฟ/ตาราง/คะแนนคาดหวังเห็นเฉพาะสายที่กำลังดู */
+  const mockAll=(d.mockHist||[]);
+  const _trk=viewTrack(mockAll);
+  const nOtherTrack=mockAll.filter(h=>_trackOf(h.topic)!==_trk).length;
+  const chap=(d.chapHist||[]), mock=mockAll.filter(h=>_trackOf(h.topic)===_trk);
   const hasChap=chap.length>=2, hasMock=mock.length>=2;
 
-  if(!chap.length && !mock.length){
+  if(!chap.length && !mockAll.length){
     pane.innerHTML='<div class="d-card"><div class="slabel">📈 พัฒนาการ</div>'
       +'<div style="font-size:13px;color:var(--text2);line-height:1.7">'
       +'ยังไม่มีผลสอบ — กราฟพัฒนาการจะเริ่มแสดงตั้งแต่การสอบครั้งที่ 2 เป็นต้นไปครับ 💪<br>'
@@ -1553,7 +1577,8 @@ function renderProgressTrend(d){
   if(isMockView && !mock.length){
     pane.innerHTML = kindBannerHTML('mock', chap.length, 0)
       + '<div class="d-card"><div style="font-size:13px;color:var(--text2);line-height:1.7">'
-      + '🎯 ยังไม่มีผลสนามสอบ (ชุดรวมทุกบท) — เมื่อสอบแล้วกราฟและสถิติของสนามสอบจะขึ้นตรงนี้<br>'
+      + (_trk==='real'?'📝':'🎯') + ' ยังไม่มีผลสนามสอบสาย <b>' + TRACK_LABEL[_trk] + '</b> — เมื่อสอบแล้วกราฟและสถิติของสายนี้จะขึ้นตรงนี้<br>'
+      + (nOtherTrack ? 'ตอนนี้มีผลอีกสาย ' + nOtherTrack + ' ชุด — เลือกชุดจากช่องด้านบนเพื่อดูครับ<br>' : '')
       + (chap.length ? 'ตอนนี้มีผลข้อสอบแยกบท ' + chap.length + ' ครั้ง — เลือกบทจากช่องด้านบนเพื่อดูครับ' : '')
       + '</div></div>';
     return;
@@ -1570,15 +1595,21 @@ function renderProgressTrend(d){
   const hist = isMockView ? mock : chap;          /* ประวัติเฉพาะประเภทที่กำลังดู */
   let html='';
   html += kindBannerHTML(kind, chap.length, mock.length);
+  if(isMockView){
+    html += '<div class="d-card" style="padding:.6rem 1rem;font-size:12px;color:var(--text2);line-height:1.7;border-left:4px solid '
+      + (_trk==='real'?'#7C3AED':'#185FA5') + '">กำลังดูสาย <b>' + TRACK_LABEL[_trk] + '</b> · ' + mock.length + ' ชุด'
+      + (nOtherTrack ? ' — อีกสายมี ' + nOtherTrack + ' ชุด (ยากคนละระดับ จึงไม่รวมในกราฟเดียวกัน) เลือกจากช่อง<b>เลือกบท</b>ด้านบน' : '')
+      + '</div>';
+  }
   /* ★ 20 ก.ย. 69 — แถบเลือกเส้นกราฟ */
   html += lineChipsHTML();
 
   if(isMockView){
     if(hasMock){
-      html += _progCard('s-trendMock','🎯 สนามสอบ (รวมทุกบท) — คะแนนรายชุด',
+      html += _progCard('s-trendMock',(_trk==='real'?'📝 ข้อสอบจริง':'🎯 สนามสอบ (รวมทุกบท)')+' — คะแนนรายชุด',
         'เต็ม '+mockFull+' คะแนน · '+mock.length+' ชุด · ข้อ 1–25 ข้อละ 3 คะแนน · ข้อ 26–30 ข้อละ 5 คะแนน', true, mock);
     }else{
-      html += _progSingleCard('🎯','สนามสอบ (รวมทุกบท) — ผลชุดล่าสุด', mock[0],
+      html += _progSingleCard(_trk==='real'?'📝':'🎯',(_trk==='real'?'ข้อสอบจริง':'สนามสอบ (รวมทุกบท)')+' — ผลชุดล่าสุด', mock[0],
         'ข้อ 1–25 ข้อละ 3 คะแนน · ข้อ 26–30 ข้อละ 5 คะแนน (เต็ม '+(mock[0].full||100)+' คะแนน) · '
         + 'สอบสนามสอบไปแล้ว 1 ชุด — กราฟแนวโน้มจะเริ่มแสดงเมื่อสอบชุดที่ 2');
     }
@@ -1630,7 +1661,7 @@ function renderProgressTrend(d){
   if(isMockView) qbMapEnsure();   /* ★ 19 ก.ย. 69 — ผังที่ครูแก้เอง (ชีต qb_map) ยิงครั้งเดียว */
 
   /* ── แถบส่วนผสม: นับ "ข้อ" จึงรวมทั้งสองประเภทได้ แต่ต้องรู้ว่าครั้งไหนเป็นชุดอะไร ── */
-  const all=(d.allHistory||[]).filter(h => !!h.isMock === isMockView);
+  const all=(d.allHistory||[]).filter(h => !!h.isMock === isMockView && (!isMockView || _trackOf(h.topic)===_trk));
   const mixEl=document.getElementById('s-mixChart');
   if(mixEl && typeof Chart!=='undefined' && all.length){
     const labels=all.map((h,i)=>(h.date?_dFmt(h.date):('ครั้ง '+(i+1))));
@@ -4187,13 +4218,17 @@ function renderParentTrend(d){
     host = document.getElementById('p-trend');
   }
   if(parentTrendInst){ try{ parentTrendInst.destroy(); }catch(e){} parentTrendInst = null; }
-  const chap = d.chapHist || [], mock = d.mockHist || [];
-  if(!chap.length && !mock.length){ host.innerHTML = ''; return; }
+  /* ★ 22 ต.ค. 69 — แยกสายข้อสอบจริงเป็นแท็บที่สาม (ยากคนละระดับกับ Test Gamm ไม่ควรอยู่เส้นเดียวกัน) */
+  const chap = d.chapHist || [], mockAll = d.mockHist || [];
+  const mock = mockAll.filter(h => _trackOf(h.topic) !== 'real'), real = mockAll.filter(h => _trackOf(h.topic) === 'real');
+  if(!chap.length && !mockAll.length){ host.innerHTML = ''; return; }
   let kind = _pTrendKind || viewKind(d);
-  if(kind === 'mock' && !mock.length) kind = 'chap';
-  if(kind !== 'mock' && !chap.length) kind = 'mock';
-  const isMock = kind === 'mock';
-  const hist = isMock ? mock : chap;
+  if(kind === 'mock' && !_pTrendKind && viewTrack(mockAll) === 'real') kind = 'real';
+  const nOf = k => k === 'chap' ? chap.length : k === 'real' ? real.length : mock.length;
+  if(!nOf(kind)) kind = ['chap','mock','real'].find(k => nOf(k)) || 'chap';
+  const isMock = kind !== 'chap';
+  const isReal = kind === 'real';
+  const hist = kind === 'chap' ? chap : isReal ? real : mock;
   const full = hist[hist.length-1].full || (isMock ? 100 : 30);
   const name = d.shortName || '';
 
@@ -4204,26 +4239,28 @@ function renderParentTrend(d){
       + 'background:' + (on ? '#185FA5' : 'transparent') + ';color:' + (on ? '#fff' : 'var(--text2)') + ';font-weight:500">'
       + label + ' (' + n + ')</button>';
   };
-  const switcher = (chap.length && mock.length)
+  const _tabs = [['chap','📘 ข้อสอบแยกบท'],['mock','🎯 สนามสอบ'],['real','📝 ข้อสอบจริง']].filter(t => nOf(t[0]));
+  const switcher = _tabs.length > 1
     ? '<div class="p-trend-switch" style="display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 10px">'
-      + tab('chap', '📘 ข้อสอบแยกบท', chap.length) + tab('mock', '🎯 สนามสอบ', mock.length) + '</div>'
+      + _tabs.map(t => tab(t[0], t[1], nOf(t[0]))).join('') + '</div>'
     : '';
 
   let body;
   if(hist.length >= 2){
     body = lineChipsHTML('parent')
       + _progCard('p-trendChart',
-          isMock ? '🎯 สนามสอบ (รวมทุกบท) — คะแนนรายชุด' : '📘 ข้อสอบแยกบท — คะแนนรายครั้ง',
+          isReal ? '📝 ข้อสอบจริง (A-Level / 9 วิชาสามัญ) — คะแนนรายชุด' : isMock ? '🎯 สนามสอบ (รวมทุกบท) — คะแนนรายชุด' : '📘 ข้อสอบแยกบท — คะแนนรายครั้ง',
           'เต็ม ' + full + ' คะแนน · ' + hist.length + (isMock ? ' ชุด' : ' ครั้ง') + ' · เส้นน้ำเงิน = คะแนนของ' + _esc(name), true, hist);
   }else{
-    body = _progSingleCard(isMock ? '🎯' : '📘', (isMock ? 'สนามสอบ' : 'ข้อสอบแยกบท') + ' — ผลครั้งล่าสุด', hist[0],
+    body = _progSingleCard(isReal ? '📝' : isMock ? '🎯' : '📘', (isReal ? 'ข้อสอบจริง' : isMock ? 'สนามสอบ' : 'ข้อสอบแยกบท') + ' — ผลครั้งล่าสุด', hist[0],
       'สอบประเภทนี้ไป 1 ครั้ง · กราฟแนวโน้มจะเริ่มแสดงเมื่อสอบครั้งที่ 2');
   }
-  const pg = pGoalOf(kind);
+  const gKind = isMock ? 'mock' : 'chap';          /* เป้าของผู้ปกครอง: สนามสอบทุกสายใช้ค่าเดียวกัน (เต็ม 100) */
+  const pg = pGoalOf(gKind);
   host.innerHTML = '<div class="d-card p-trend-card" style="padding:1rem 1rem .6rem">'
     + '<div class="slabel">📈 กราฟพัฒนาการของ' + _esc(name) + '</div>'
     + switcher
-    + pGoalRowHTML(kind, full, pg)
+    + pGoalRowHTML(gKind, full, pg)
     + '<div style="font-size:11.5px;color:var(--text3);line-height:1.6">เทียบกับตัวเองในแต่ละครั้ง · เลือกเส้นที่อยากเห็นได้จากปุ่มด้านล่าง</div>'
     + '</div>' + body;
   if(hist.length >= 2){
